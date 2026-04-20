@@ -14,8 +14,11 @@ Sub CalculateUsageRate()
     '--------------------------------------------------------------
     Dim wsSource As Worksheet       ' 源数据工作表（Sheet0）
     Dim wsTarget As Worksheet       ' 目标工作表（日平均使用率）
+    Dim wsHoliday As Worksheet      ' 调休工作表
     Dim dictCarData As Object       ' 字典：存储每台车的工作时长总和
     Dim dictCarDays As Object       ' 字典：存储每台车的有记录日期
+    Dim dictWorkdays As Object      ' 字典：存储调休表中的工作日
+    Dim dictHolidays As Object      ' 字典：存储调休表中的休息日
     Dim lastRow As Long             ' 源数据的最后一行
     Dim i As Long                   ' 循环计数器
     Dim carId As String             ' 内部车号
@@ -35,6 +38,8 @@ Sub CalculateUsageRate()
     Dim d As Integer                ' 内层循环计数器
     Dim totalHours As Double        ' 工作时长总和
     Dim workDays As Integer         ' 使用天数
+    Dim holidayLastRow As Long      ' 调休表最后一行
+    Dim currentDate As String       ' 当前处理的日期字符串
 
     '--------------------------------------------------------------
     ' 第一步：设置日期范围（最近3个月）
@@ -49,9 +54,37 @@ Sub CalculateUsageRate()
     ' 第二步：初始化字典对象
     ' dictCarData: 键=车号, 值=工作时长总和
     ' dictCarDays: 键=车号, 值=日期字符串（用|分隔）
+    ' dictWorkdays: 键=日期, 值=1（调休表中的工作日）
+    ' dictHolidays: 键=日期, 值=1（调休表中的休息日）
     '--------------------------------------------------------------
     Set dictCarData = CreateObject("Scripting.Dictionary")
     Set dictCarDays = CreateObject("Scripting.Dictionary")
+    Set dictWorkdays = CreateObject("Scripting.Dictionary")
+    Set dictHolidays = CreateObject("Scripting.Dictionary")
+    
+    ' 读取调休表（如果存在）
+    On Error Resume Next
+    Set wsHoliday = ThisWorkbook.Sheets("调休")
+    If Not wsHoliday Is Nothing Then
+        ' 读取A列（工作日）
+        holidayLastRow = wsHoliday.Cells(wsHoliday.Rows.Count, 1).End(xlUp).Row
+        For i = 2 To holidayLastRow
+            If wsHoliday.Cells(i, 1).Value <> "" Then
+                currentDate = Format(wsHoliday.Cells(i, 1).Value, "yyyy-mm-dd")
+                dictWorkdays(currentDate) = 1
+            End If
+        Next i
+        
+        ' 读取B列（休息日）
+        holidayLastRow = wsHoliday.Cells(wsHoliday.Rows.Count, 2).End(xlUp).Row
+        For i = 2 To holidayLastRow
+            If wsHoliday.Cells(i, 2).Value <> "" Then
+                currentDate = Format(wsHoliday.Cells(i, 2).Value, "yyyy-mm-dd")
+                dictHolidays(currentDate) = 1
+            End If
+        Next i
+    End If
+    On Error GoTo 0
 
     '--------------------------------------------------------------
     ' 第三步：读取源数据
@@ -108,9 +141,21 @@ Sub CalculateUsageRate()
         Set uniqueDates = CreateObject("Scripting.Dictionary")
         For d = 1 To UBound(dateParts) - 1
             If dateParts(d) <> "" Then
-                ' 判断是否为工作日（周一到周五）
-                If Weekday(CDate(dateParts(d)), vbMonday) <= 5 Then
-                    uniqueDates(dateParts(d)) = 1
+                currentDate = dateParts(d)
+                
+                ' 判断是否为工作日的逻辑：
+                ' 1. 优先检查调休表中的工作日（A列）
+                ' 2. 如果不在工作日表中，检查是否在休息日表中（B列）
+                ' 3. 如果都不在，根据是否是周一到周五判断
+                If dictWorkdays.Exists(currentDate) Then
+                    ' 属于调休表中的工作日
+                    uniqueDates(currentDate) = 1
+                ElseIf Not dictHolidays.Exists(currentDate) Then
+                    ' 不属于调休表中的休息日，且不是调休的工作日
+                    ' 按常规判断：周一到周五为工作日
+                    If Weekday(CDate(currentDate), vbMonday) <= 5 Then
+                        uniqueDates(currentDate) = 1
+                    End If
                 End If
                 
             End If
@@ -209,6 +254,8 @@ Sub CalculateUsageRate()
         Set dictCarData = Nothing
         Set dictCarDays = Nothing
         Set dayDict = Nothing
+        Set dictWorkdays = Nothing
+        Set dictHolidays = Nothing
         
         Application.ScreenUpdating = True
         Application.EnableEvents = True
